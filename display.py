@@ -10,7 +10,8 @@ HELP = [
     "Pinch with both hands together, pull apart, let go: new string",
     "Move your index finger across a string: play it",
     "Pinch the middle of a string: move it   Pinch an end: retune it",
-    "Pinch a string twice, quickly: split it into a guitar chord, or join it again",
+    "Pinch a string twice, quickly: split it into a guitar chord",
+    "Pinch the dot on a chord name: major or minor",
     "Drop a string in the corner box: delete it",
     "Keys:  S scale   R 60 fps   Z undo   C clear   H help   F fullscreen   Q quit",
 ]
@@ -34,6 +35,15 @@ def label(screen, font, text, center):
     screen.blit(image, box)
 
 
+def label_chord(screen, font, engine, string):
+    """The chord name, with the dot that switches between major and minor: a ring for major, filled for minor."""
+    x, y = engine.button(string).tolist()
+    image = font.render(f"{NAMES[string.note % 12]} {'minor' if string.minor else 'major'}", True, WHITE)
+    pygame.draw.rect(screen, (20, 20, 20), (x - 19, y - 19, image.get_width() + 50, 38), border_radius=19)
+    pygame.draw.circle(screen, note_color(string.note), (x, y), 12, 0 if string.minor else 4)
+    screen.blit(image, image.get_rect(midleft=(x + 21, y)))
+
+
 def draw_waves(light, a, b, note, age, strength, reach):
     """Ripples that leave the string for a moment after a pluck."""
     color, line, bulge = note_color(note), *string_shape(a, b)
@@ -50,7 +60,7 @@ def draw_string(screen, glow, a, b, note, age=math.inf, strength=0.0, slim=False
     color, points, bulge = note_color(note), *string_shape(a, b)
     ring = strength * math.exp(-3 * age)  # 1 right after a hard pluck, then fades
     if ring:
-        points = points + (6 if slim else 14) * ring * math.sin(age * 70) * bulge
+        points = points + (4 if slim else 14) * ring * math.sin(age * 70) * bulge
     small = (points / GLOW_SCALE).tolist()
     light = pygame.Color(0).lerp(color, 0.45 + 0.4 * ring) if slim else color
     pygame.draw.lines(glow, light, False, small, 1 if slim else 4 + round(3 * ring))
@@ -92,15 +102,15 @@ def draw_strings(screen, font, engine, t):
     if ringing:
         light = pygame.Surface(size)
         for w in ringing:
-            reach = WAVE_REACH / 3 if w.string.chord else WAVE_REACH
+            reach = WAVE_REACH / 5 if w.string.chord else WAVE_REACH
             draw_waves(light, w.a, w.b, w.note, t - w.plucked, w.strength, reach)
         screen.blit(light, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
     for w in wires:
         draw_string(screen, glow, w.a, w.b, w.note, t - w.plucked, w.strength, w.string.chord)
     labels = []
     for s in engine.strings:
-        top = min(s.wires, key=lambda w: w.a[1] + w.b[1])
-        labels.append((top.a, top.b, f"{NAMES[s.note % 12]} major" if s.chord else note_name(s.note)))
+        if not s.chord:
+            labels.append((s.a, s.b, note_name(s.note)))
     pulled = engine.preview()
     if pulled:
         a, b, note = pulled
@@ -109,7 +119,7 @@ def draw_strings(screen, font, engine, t):
         else:
             draw_string(screen, glow, a, b, note)
             labels.append((a, b, note_name(note)))
-    if labels:
+    if wires or labels:
         halo = pygame.transform.gaussian_blur(glow, 2)  # tight and bright
         half = pygame.transform.smoothscale_by(glow, 0.5)  # wide and soft: a big blur is slow, so blur a smaller copy
         wide = pygame.transform.smoothscale(pygame.transform.gaussian_blur(half, 3), glow.get_size())
@@ -117,6 +127,9 @@ def draw_strings(screen, font, engine, t):
         screen.blit(pygame.transform.smoothscale(halo, size), (0, 0), special_flags=pygame.BLEND_RGB_ADD)
     for a, b, text in labels:
         label_string(screen, font, a, b, text)
+    for s in engine.strings:
+        if s.chord:
+            label_chord(screen, font, engine, s)
 
 
 def draw_hands(screen, engine):

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from engine import Engine
+from engine import Engine, String
 from sound import CHORD_VOLUME, HIGH, LOUDNESS, LOW, RATE, SCALES, chord_notes, frequency, length_to_note, pluck
 
 
@@ -190,7 +190,7 @@ def test_double_tap_splits_into_a_guitar_chord():
     assert notes == chord_notes(s.note) == sorted(notes)
     assert {(n - s.note) % 12 for n in notes} == {0, 4, 7}
     heights = [w.a[1] for w in s.wires]
-    assert heights == sorted(heights) and np.diff(heights).min() > 20  # lowest on top, side by side
+    assert heights == sorted(heights) and np.diff(heights).min() > 15  # lowest on top, side by side
     assert {round(float(np.hypot(*(w.b - w.a)))) for w in s.wires} == {round(float(np.hypot(*(s.b - s.a))))}
 
 
@@ -212,10 +212,15 @@ def test_strumming_a_chord_plays_all_six_in_order(frames):
         assert [p[0] for p in stage.plucks] == (s.wires if down else s.wires[::-1])
 
 
-def test_double_tap_again_joins():
+def test_double_tap_leaves_a_chord_alone():
     stage, s = split()
+    stage.show(hand(*stage.engine.button(s), True), frames=4)
+    stage.show(frames=12)
+    wires, place = s.wires, (s.a, s.b)
+    stage.plucks.clear()
     tap(stage, 600, 300)
-    assert not s.chord and len(s.wires) == 1
+    assert s.chord and s.minor and s.wires is wires and stage.plucks == []
+    assert s.a is place[0] and s.b is place[1]
 
 
 @pytest.mark.parametrize(("times", "held", "between"), [(1, 4, 4), (2, 4, 30), (2, 20, 4)])
@@ -253,3 +258,38 @@ def test_chord_near_the_edge_stays_in_view():
 def test_a_loud_strum_does_not_distort(root):
     mix = sum(pluck(n) * CHORD_VOLUME * LOUDNESS for n in chord_notes(root))
     assert np.abs(mix).max() < 1
+
+
+def test_pinching_the_dot_switches_major_and_minor():
+    stage, s = split()
+    major = [w.note for w in s.wires]
+    place = s.a, s.b
+    for minor in (True, False):
+        stage.plucks.clear()
+        x, y = stage.engine.button(s)
+        stage.show(hand(x, y, True), frames=20)  # holding it switches only once
+        stage.show(hand(x, y, False), frames=4)
+        stage.show(frames=12)
+        assert s.minor == minor and len(stage.plucks) == 6 and len(stage.engine.strings) == 1
+        third = 1 if minor else 0
+        assert [w.note for w in s.wires] == [n - third * (i == 3) for i, n in enumerate(major)]
+    assert s.a is place[0] and s.b is place[1]
+
+
+def test_open_e_minor_is_the_one_a_guitar_plays():
+    assert chord_notes(40, minor=True) == [40, 47, 52, 55, 59, 64]  # E2 B2 E3 G3 B3 E4
+
+
+def test_dot_does_not_get_in_the_way_of_the_strings():
+    stage, s = split()
+    stage.show(hand(600, s.wires[0].a[1], True), frames=3)
+    assert not s.minor and stage.engine.hands[0].grab[0] is s
+
+
+@pytest.mark.parametrize("y", [5, 360, 715])
+def test_dot_is_always_on_the_screen(y):
+    stage = Stage()
+    s = String(np.array([2.0, y]), np.array([200.0, y]), 50)
+    s.set_chord(True)
+    x, y = stage.engine.button(s)
+    assert 20 <= x <= 1260 and 20 <= y <= 700

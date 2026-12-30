@@ -15,8 +15,9 @@ SCALES = {
     "A blues": {9, 0, 2, 3, 4, 7},
     "All notes": set(range(12)),
 }
-# A major chord on all six guitar strings, low to high, in semitones above its root (the "E shape" barre chord).
+# Chords on all six guitar strings, low to high, in semitones above the root (the "E shape" barre chords).
 MAJOR_CHORD = (0, 7, 12, 16, 19, 24)
+MINOR_CHORD = (0, 7, 12, 15, 19, 24)
 
 
 def note_name(midi):
@@ -34,11 +35,12 @@ def length_to_note(length, longest, scale):
     return min(notes, key=lambda n: abs(n - exact))
 
 
-def chord_notes(root):
-    """The six notes of the major chord. A root too high for the top string moves down by octaves."""
-    while root + MAJOR_CHORD[-1] > HIGH:
+def chord_notes(root, minor=False):
+    """The six notes of the chord. A root too high for the top string moves down by octaves."""
+    steps = MINOR_CHORD if minor else MAJOR_CHORD
+    while root + steps[-1] > HIGH:
         root -= 12
-    return [root + step for step in MAJOR_CHORD]
+    return [root + step for step in steps]
 
 
 def pluck(midi, seconds=3.0):

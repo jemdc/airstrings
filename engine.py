@@ -46,6 +46,7 @@ class Hand:
     def __init__(self):
         self.pinching = False
         self.pinched_at = self.quiet_until = 0.0
+        self.pressed = False  # this pinch pressed a button, so it holds nothing
         self.grab = None  # (string, "a" | "b" | "all", start pinch, start a, start b)
         self.history = deque()  # (time, pinch point) while pinching
         self.sides = {}  # string id -> (time, last fingertip clearly on one side, side)
@@ -64,7 +65,7 @@ class Hand:
         if self.pinching:
             if not was:
                 self.history.clear()
-                self.pinched_at = t
+                self.pinched_at, self.pressed = t, False
             self.history.append((t, self.pinch))
             while len(self.history) > 1 and self.history[1][0] <= t - SETTLE:
                 self.history.popleft()
@@ -79,12 +80,12 @@ class Hand:
 class String:
     """What the hands make, move and retune. It sounds through one wire, or through six when split into a chord."""
 
-    def __init__(self, a, b, note, gap=32.0):
+    def __init__(self, a, b, note, gap=19.0):
         self.a, self.b, self.note, self.gap = a, b, note, gap
         self.set_chord(False)
 
     def set_chord(self, chord):
-        self.chord, self.spread = chord, 0.0
+        self.chord, self.minor, self.spread = chord, False, 0.0
         self.wires = [Wire(self, i) for i in range(6 if chord else 1)]
         # The lowest wire is the upper one, like on a guitar in your hands. Decided once, so turning keeps the order.
         self.side = 1 if self.b[0] >= self.a[0] else -1
@@ -102,7 +103,7 @@ class Wire:
 
     @property
     def note(self):
-        return chord_notes(self.string.note)[self.index] if self.string.chord else self.string.note
+        return chord_notes(self.string.note, self.string.minor)[self.index] if self.string.chord else self.string.note
 
     @property
     def a(self):
@@ -125,7 +126,7 @@ class Engine:
         self.longest = 0.8 * width  # this length plays the lowest note
         self.shortest = 0.05 * width
         self.reach = 0.03 * width  # how near a pinch must be to take hold of a string
-        self.gap = 0.025 * width  # between the strings of a chord
+        self.gap = 0.015 * width  # between the strings of a chord
         self.hands, self.strings = [], []
         self.last_tap = None  # (string, time)
         self.t = 0.0
@@ -148,6 +149,14 @@ class Engine:
         a, b = (h.pinch for h in self.making)
         return a, b, self.note_for(a, b) if _dist(a, b) >= self.shortest else None
 
+    def button(self, string):
+        """Where to pinch to switch a chord between major and minor: above the middle, left of the chord name."""
+        top = min(string.wires, key=lambda w: w.a[1] + w.b[1])
+        along = top.b - top.a
+        across = np.array([-along[1], along[0]]) / max(float(np.hypot(*along)), 1.0)
+        point = (top.a + top.b) / 2 + 50 * (across if across[1] < 0 else -across) - (55, 0)
+        return np.clip(point, (30, 30), (self.width - 170, self.height - 30))  # with room for the name
+
     def in_bin(self, p):
         x0, y0, x1, y1 = self.bin
         return x0 <= p[0] <= x1 and y0 <= p[1] <= y1
@@ -165,7 +174,7 @@ class Engine:
             self.hands.remove(hand)
         for hand, change in changes:
             if change == "down":
-                self._take_hold(hand)
+                plucks += self._take_hold(hand)
             elif change == "up":
                 plucks += self._release(hand, t)
         for hand in self.hands:
@@ -202,14 +211,21 @@ class Engine:
 
     def _take_hold(self, hand):
         if self.making:
-            return
-        other = next((h for h in self.hands if h is not hand and h.pinching), None)
+            return []
+        other = next((h for h in self.hands if h is not hand and h.pinching and not h.pressed), None)
         # Two pinches side by side always mean "pull a new string", even on top of an old one.
         together = other is not None and _dist(hand.pinch, other.pinch) < 0.12 * self.width
         if together and other.grab:
             string, _, _, string.a, string.b = other.grab
             string.note = self.note_for(string.a, string.b)
             other.grab = None
+        chords = [] if together else [s for s in self.strings if s.chord]
+        if chords:
+            s = min(chords, key=lambda s: _dist(hand.pinch, self.button(s)))
+            gap = _dist(hand.pinch, self.button(s))
+            if gap < self.reach and all(gap < other_string.distance(hand.pinch) for other_string in self.strings):
+                s.minor, hand.pressed = not s.minor, True
+                return [(w, 0.6) for w in s.wires]
         near = [] if together else [s for s in self.strings if s.distance(hand.pinch) < self.reach]
         if near:
             s = min(near, key=lambda s: s.distance(hand.pinch))
@@ -221,6 +237,7 @@ class Engine:
             hand.grab = (s, part, hand.pinch, s.a, s.b)
         elif other is not None and other.grab is None:
             self.making = (other, hand)
+        return []
 
     def _drag(self, hand, point):
         s, part, start, a, b = hand.grab
@@ -257,14 +274,13 @@ class Engine:
         return []
 
     def _tap(self, string, t):
-        """Two quick taps split a string into the six strings of its major chord, or join them again."""
+        """Two quick taps split a string into the six strings of its major chord. A chord stays a chord."""
         double = self.last_tap and self.last_tap[0] is string and t - self.last_tap[1] < DOUBLE_TAP
         self.last_tap = None if double else (string, t)
-        if not double or string not in self.strings:
+        if not double or string.chord or string not in self.strings:
             return []
-        string.set_chord(not string.chord)
-        if string.chord:
-            self._keep_in_view(string)
+        string.set_chord(True)
+        self._keep_in_view(string)
         return [(w, 0.6) for w in string.wires]
 
     def _keep_in_view(self, string):

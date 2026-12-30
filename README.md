@@ -3,7 +3,7 @@
 Pull glowing strings out of the air in front of your webcam, and play them like a guitar.
 A Python proof of concept that uses hand tracking and gestures as a musical instrument.
 
-![Four neon strings with their notes](docs/screenshot.png)
+![Two neon strings, and two split into a major and a minor chord](docs/screenshot.png)
 
 Shorter strings sound higher, longer strings lower, and every string lands on a note of the chosen scale.
 
@@ -59,7 +59,8 @@ python airstrings.py
 | Play | Move an index fingertip across a string; faster is louder |
 | Move | Pinch the middle of a string and drag it; the note stays the same |
 | Retune | Pinch an end and drag it; half the length is one octave up |
-| Split into a chord | Pinch a string twice, quickly, like a double-click; do it again to join the strings |
+| Split into a chord | Pinch a string twice, quickly, like a double-click |
+| Major or minor | Pinch the dot on the chord name |
 | Delete | Drop a string in the corner box |
 
 | Key | Action |
@@ -72,8 +73,8 @@ python airstrings.py
 | F | Fullscreen |
 | Q or Esc | Quit |
 
-A split string becomes six strings side by side: the major chord of its note, as a guitar plays it, with the lowest
-string on top. Strum across them to play the chord. They move, retune and delete together.
+A split string becomes six strings side by side: the chord of its note, as a guitar plays it, with the lowest
+string on top. It starts as a major chord. Strum across them to play the chord. They move, retune and delete together.
 
 ## 60 fps mode
 
