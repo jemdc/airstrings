@@ -1,0 +1,35 @@
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgles2
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -v
+      # The start scripts must install everything and reach the app, which then reports the missing camera.
+      - if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call run.bat --camera none.avi > out.txt 2>&1
+          type out.txt
+          findstr /c:"No picture from camera" out.txt
+      - if: runner.os == 'Linux'
+        run: |
+          ./run.sh --camera none.avi 2>&1 | tee out.txt || true
+          grep "No picture from camera" out.txt
