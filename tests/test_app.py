@@ -39,9 +39,12 @@ def test_app_tracks_draws_and_plays(video):
     assert pygame.mixer.get_init()[0] == RATE  # any other rate puts every note out of tune
     a, b = np.array([100.0, 300.0]), np.array([350.0, 320.0])
     string = String(a, b, app.engine.note_for(a, b))
-    string.plucked, string.strength = 0.0, 1.0
+    string.set_chord(True)
+    for wire in string.wires:
+        wire.plucked, wire.strength = 0.0, 1.0
     app.engine.strings.append(string)
-    app.player.play(string.id, string.note, 0.8)
+    for wire in string.wires:
+        app.player.play(wire.id, wire.note, 0.8)
     for key in (pygame.K_s, pygame.K_h):
         pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=key))
     app.run()

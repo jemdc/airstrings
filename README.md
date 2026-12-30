@@ -59,6 +59,7 @@ python airstrings.py
 | Play | Move an index fingertip across a string; faster is louder |
 | Move | Pinch the middle of a string and drag it; the note stays the same |
 | Retune | Pinch an end and drag it; half the length is one octave up |
+| Split into a chord | Pinch a string twice, quickly, like a double-click; do it again to join the strings |
 | Delete | Drop a string in the corner box |
 
 | Key | Action |
@@ -70,6 +71,9 @@ python airstrings.py
 | H | Show or hide the help |
 | F | Fullscreen |
 | Q or Esc | Quit |
+
+A split string becomes six strings side by side: the major chord of its note, as a guitar plays it, with the lowest
+string on top. Strum across them to play the chord. They move, retune and delete together.
 
 ## 60 fps mode
 

@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from engine import Engine
-from sound import HIGH, LOW, RATE, SCALES, frequency, length_to_note, pluck
+from sound import CHORD_VOLUME, HIGH, LOUDNESS, LOW, RATE, SCALES, chord_notes, frequency, length_to_note, pluck
 
 
 def hand(x, y, pinch, side=1):
@@ -57,7 +57,7 @@ def test_crossing_plays_once_at_any_speed(frames):
     s = stage.pull(400, 800, 300)
     stage.sweep(600, 200, 400, frames)
     stage.show(hand(600, 400, False), frames=10)
-    assert [p[0] for p in stage.plucks] == [s]
+    assert [p[0].string for p in stage.plucks] == [s]
 
 
 def test_faster_is_louder():
@@ -84,7 +84,7 @@ def test_strum_plays_strings_in_order():
     stage = Stage()
     strings = [stage.pull(300, 900 - 150 * i, 200 + 80 * i) for i in range(4)]
     stage.sweep(400, 120, 520, 12)
-    assert [p[0] for p in stage.plucks] == strings
+    assert [p[0].string for p in stage.plucks] == strings
 
 
 def drag(stage, start, end):
@@ -166,3 +166,90 @@ def test_next_scale_retunes_strings():
         stage.engine.next_scale()
         assert all(s.note % 12 in SCALES[stage.engine.scale] for s in stage.engine.strings)
     assert stage.engine.scale == "C major"
+
+
+def tap(stage, x, y, times=2, held=4, between=4):
+    for _ in range(times):
+        stage.show(hand(x, y, True), frames=held)
+        stage.show(hand(x, y, False), frames=between)
+
+
+def split(x0=400, x1=800, y=300):
+    stage = Stage()
+    s = stage.pull(x0, x1, y)
+    tap(stage, (x0 + x1) / 2, y)
+    stage.show(frames=20)
+    return stage, s
+
+
+def test_double_tap_splits_into_a_guitar_chord():
+    stage, s = split()
+    assert s.chord and len(stage.engine.strings) == 1
+    assert len(stage.plucks) == 6  # it plays once, to show what it became
+    notes = [w.note for w in s.wires]
+    assert notes == chord_notes(s.note) == sorted(notes)
+    assert {(n - s.note) % 12 for n in notes} == {0, 4, 7}
+    heights = [w.a[1] for w in s.wires]
+    assert heights == sorted(heights) and np.diff(heights).min() > 20  # lowest on top, side by side
+    assert {round(float(np.hypot(*(w.b - w.a)))) for w in s.wires} == {round(float(np.hypot(*(s.b - s.a))))}
+
+
+def test_open_e_chord_is_the_one_a_guitar_plays():
+    assert chord_notes(40) == [40, 47, 52, 56, 59, 64]  # E2 B2 E3 G#3 B3 E4
+
+
+def test_every_chord_can_be_played():
+    assert all(LOW <= n <= HIGH for root in range(LOW, HIGH + 1) for n in chord_notes(root))
+
+
+@pytest.mark.parametrize("frames", [2, 10, 40])
+def test_strumming_a_chord_plays_all_six_in_order(frames):
+    for down in (True, False):
+        stage, s = split()
+        stage.plucks.clear()
+        stage.sweep(600, *((180, 420) if down else (420, 180)), frames)
+        stage.show(hand(600, 420 if down else 180, False), frames=8)
+        assert [p[0] for p in stage.plucks] == (s.wires if down else s.wires[::-1])
+
+
+def test_double_tap_again_joins():
+    stage, s = split()
+    tap(stage, 600, 300)
+    assert not s.chord and len(s.wires) == 1
+
+
+@pytest.mark.parametrize(("times", "held", "between"), [(1, 4, 4), (2, 4, 30), (2, 20, 4)])
+def test_slow_or_single_pinches_do_not_split(times, held, between):
+    stage = Stage()
+    s = stage.pull(400, 800, 300)
+    tap(stage, 600, 300, times, held, between)
+    assert not s.chord
+
+
+def test_tapping_an_end_does_not_retune():
+    stage = Stage()
+    s = stage.pull(400, 800, 300)
+    before = s.a, s.b, s.note
+    stage.show(hand(800, 300, True), frames=3)
+    stage.show(hand(785, 300, True), frames=2)
+    stage.show(hand(785, 300, False), frames=2)
+    assert np.allclose(s.a, before[0]) and np.allclose(s.b, before[1]) and s.note == before[2]
+
+
+def test_chord_moves_and_deletes_as_one():
+    stage, s = split()
+    drag(stage, (600, 300), (600, 500))
+    assert abs(s.a[1] - 500) < 15 and s.chord and len(s.wires) == 6
+    drag(stage, (600, 500), (1210, 60))
+    assert stage.engine.strings == []
+
+
+def test_chord_near_the_edge_stays_in_view():
+    _, s = split(y=20)
+    assert all(p[1] >= -1 for w in s.wires for p in (w.a, w.b))
+
+
+@pytest.mark.parametrize("root", [40, 46, 52, 56, 60, 64])
+def test_a_loud_strum_does_not_distort(root):
+    mix = sum(pluck(n) * CHORD_VOLUME * LOUDNESS for n in chord_notes(root))
+    assert np.abs(mix).max() < 1

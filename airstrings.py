@@ -9,7 +9,7 @@ import pygame
 
 from display import draw
 from engine import Engine
-from sound import Player
+from sound import CHORD_VOLUME, Player
 from tracking import Camera, Tracker
 
 
@@ -53,8 +53,8 @@ class App:
             self.fps += 0.05 * (1 / max(t - last, 0.001) - self.fps)
             last = t
             frame = cv2.cvtColor(cv2.flip(frame, 1), cv2.COLOR_BGR2RGB)  # flipped, like looking in a mirror
-            for string, volume in self.engine.update(self.tracker.find_hands(frame, t), t):
-                self.player.play(string.id, string.note, volume)
+            for wire, volume in self.engine.update(self.tracker.find_hands(frame, t), t):
+                self.player.play(wire.id, wire.note, volume * (CHORD_VOLUME if wire.string.chord else 1))
             self.handle_events()
             status = f"Scale: {self.engine.scale}   {self.fps:.0f} fps{' (fast)' if self.camera.fast else ''}"
             draw(self.screen, self.fonts, frame, self.engine, status, self.show_help, t)

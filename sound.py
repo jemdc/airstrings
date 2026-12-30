@@ -6,6 +6,8 @@ import pygame
 
 RATE = 48000
 LOW, HIGH = 40, 88  # MIDI notes: E2 (low guitar string) to E6
+LOUDNESS = 0.4  # of one string, so that several fit together without distortion
+CHORD_VOLUME = 0.7  # the strings of a chord are softer, because six sound at once
 NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 SCALES = {
     "C major": {0, 2, 4, 5, 7, 9, 11},
@@ -13,6 +15,8 @@ SCALES = {
     "A blues": {9, 0, 2, 3, 4, 7},
     "All notes": set(range(12)),
 }
+# A major chord on all six guitar strings, low to high, in semitones above its root (the "E shape" barre chord).
+MAJOR_CHORD = (0, 7, 12, 16, 19, 24)
 
 
 def note_name(midi):
@@ -28,6 +32,13 @@ def length_to_note(length, longest, scale):
     exact = LOW + 12 * math.log2(longest / max(length, 1.0))
     notes = [n for n in range(LOW, HIGH + 1) if n % 12 in SCALES[scale]]
     return min(notes, key=lambda n: abs(n - exact))
+
+
+def chord_notes(root):
+    """The six notes of the major chord. A root too high for the top string moves down by octaves."""
+    while root + MAJOR_CHORD[-1] > HIGH:
+        root -= 12
+    return [root + step for step in MAJOR_CHORD]
 
 
 def pluck(midi, seconds=3.0):
@@ -65,7 +76,7 @@ class Player:
         self.mixer = pygame.mixer
         self.sounds = {}
         for midi in range(LOW, HIGH + 1):
-            mono = (pluck(midi) * 0.4 * 32767).astype(np.int16)
+            mono = (pluck(midi) * LOUDNESS * 32767).astype(np.int16)
             self.sounds[midi] = pygame.mixer.Sound(buffer=np.repeat(mono, 2).tobytes())
         self.ringing = {}
 

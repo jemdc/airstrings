@@ -5,13 +5,16 @@ from collections import deque
 
 import numpy as np
 
-from sound import SCALES, length_to_note
+from sound import SCALES, chord_notes, length_to_note
 
 WRIST, THUMB_TIP, INDEX_BASE, INDEX_TIP, MIDDLE_BASE, PINKY_BASE = 0, 4, 5, 8, 9, 17
 PINCH_ON, PINCH_OFF = 0.28, 0.42  # thumb-to-index gap, as a share of the palm size
 LOST_AFTER = 0.25  # seconds a hand may vanish before it is forgotten
 QUIET_AFTER_PINCH = 0.25  # opening a pinch must not pluck the string just placed
 SETTLE = 0.1  # use the pinch from this long before release: opening the fingers moves it
+TAP = 0.35  # a pinch shorter than this, without moving, is a tap
+DOUBLE_TAP = 0.7  # seconds within which a second tap must end
+SPREAD_TIME = 0.2  # seconds the six strings of a chord take to move apart
 CLEAR = 6  # pixels a finger must be past a string before it counts as crossed
 
 
@@ -42,7 +45,7 @@ class Smooth:
 class Hand:
     def __init__(self):
         self.pinching = False
-        self.quiet_until = 0.0
+        self.pinched_at = self.quiet_until = 0.0
         self.grab = None  # (string, "a" | "b" | "all", start pinch, start a, start b)
         self.history = deque()  # (time, pinch point) while pinching
         self.sides = {}  # string id -> (time, last fingertip clearly on one side, side)
@@ -61,6 +64,7 @@ class Hand:
         if self.pinching:
             if not was:
                 self.history.clear()
+                self.pinched_at = t
             self.history.append((t, self.pinch))
             while len(self.history) > 1 and self.history[1][0] <= t - SETTLE:
                 self.history.popleft()
@@ -73,11 +77,46 @@ class Hand:
 
 
 class String:
+    """What the hands make, move and retune. It sounds through one wire, or through six when split into a chord."""
+
+    def __init__(self, a, b, note, gap=32.0):
+        self.a, self.b, self.note, self.gap = a, b, note, gap
+        self.set_chord(False)
+
+    def set_chord(self, chord):
+        self.chord, self.spread = chord, 0.0
+        self.wires = [Wire(self, i) for i in range(6 if chord else 1)]
+        # The lowest wire is the upper one, like on a guitar in your hands. Decided once, so turning keeps the order.
+        self.side = 1 if self.b[0] >= self.a[0] else -1
+
+    def distance(self, p):
+        return min(_to_segment(p, w.a, w.b) for w in self.wires)
+
+
+class Wire:
     ids = itertools.count(1)
 
-    def __init__(self, a, b, note):
-        self.id, self.a, self.b, self.note = next(self.ids), a, b, note
+    def __init__(self, string, index):
+        self.id, self.string, self.index = next(self.ids), string, index
         self.plucked, self.strength = -10.0, 0.0  # for the vibration drawing
+
+    @property
+    def note(self):
+        return chord_notes(self.string.note)[self.index] if self.string.chord else self.string.note
+
+    @property
+    def a(self):
+        return self.string.a + self._shift()
+
+    @property
+    def b(self):
+        return self.string.b + self._shift()
+
+    def _shift(self):
+        s = self.string
+        along = s.b - s.a
+        across = np.array([-along[1], along[0]]) / max(float(np.hypot(*along)), 1.0)
+        return (self.index - (len(s.wires) - 1) / 2) * s.gap * s.spread * s.side * across
 
 
 class Engine:
@@ -86,7 +125,10 @@ class Engine:
         self.longest = 0.8 * width  # this length plays the lowest note
         self.shortest = 0.05 * width
         self.reach = 0.03 * width  # how near a pinch must be to take hold of a string
+        self.gap = 0.025 * width  # between the strings of a chord
         self.hands, self.strings = [], []
+        self.last_tap = None  # (string, time)
+        self.t = 0.0
         self.making = None  # the two hands pulling a new string
         self.bin = (width - 150, 0, width, 130)
 
@@ -111,7 +153,10 @@ class Engine:
         return x0 <= p[0] <= x1 and y0 <= p[1] <= y1
 
     def update(self, detections, t):
-        """detections: one (21, 2) pixel array per visible hand. Returns plucks as (string, volume)."""
+        """detections: one (21, 2) pixel array per visible hand. Returns plucks as (wire, volume)."""
+        for s in self.strings:
+            s.spread = min(1.0, s.spread + (t - self.t) / SPREAD_TIME)
+        self.t = t
         plucks = []
         changes = self._match(detections, t)
         for hand in [h for h in self.hands if t - h.seen > LOST_AFTER]:
@@ -129,8 +174,8 @@ class Engine:
         for hand in self.hands:
             if hand.seen == t:
                 plucks += self._cross(hand, t)
-        for string, volume in plucks:
-            string.plucked, string.strength = t, volume
+        for wire, volume in plucks:
+            wire.plucked, wire.strength = t, volume
         return plucks
 
     def _match(self, detections, t):
@@ -165,11 +210,12 @@ class Engine:
             string, _, _, string.a, string.b = other.grab
             string.note = self.note_for(string.a, string.b)
             other.grab = None
-        near = [] if together else [s for s in self.strings if _to_segment(hand.pinch, s.a, s.b) < self.reach]
+        near = [] if together else [s for s in self.strings if s.distance(hand.pinch) < self.reach]
         if near:
-            s = min(near, key=lambda s: _to_segment(hand.pinch, s.a, s.b))
+            s = min(near, key=lambda s: s.distance(hand.pinch))
+            wire = min(s.wires, key=lambda w: _to_segment(hand.pinch, w.a, w.b))
             part = "all"
-            for name, end in (("a", s.a), ("b", s.b)):
+            for name, end in (("a", wire.a), ("b", wire.b)):
                 if _dist(hand.pinch, end) < min(1.5 * self.reach, 0.3 * _dist(s.a, s.b)):
                     part = name
             hand.grab = (s, part, hand.pinch, s.a, s.b)
@@ -193,44 +239,65 @@ class Engine:
             self.making = None
             if _dist(a, b) < self.shortest:
                 return []
-            string = String(a, b, self.note_for(a, b))
+            string = String(a, b, self.note_for(a, b), self.gap)
             self.strings.append(string)
-            return [(string, 0.6)]
+            return [(string.wires[0], 0.6)]
         if hand.grab:
-            string, part = hand.grab[:2]
-            if string in self.strings:
-                self._drag(hand, hand.settled())
+            string, part, start, a, b = hand.grab
+            if hand.seen == t and t - hand.pinched_at < TAP and _dist(hand.settled(), start) < self.reach:
+                string.a, string.b, string.note = a, b, self.note_for(a, b)  # a tap must not move or retune it
+                hand.grab = None
+                return self._tap(string, t)
+            self._drag(hand, hand.settled())
             hand.grab = None
             if self.in_bin(hand.settled()) or _dist(string.a, string.b) < self.shortest:
                 self.strings = [s for s in self.strings if s is not string]
             elif part != "all":
-                return [(string, 0.6)]
+                return [(w, 0.6) for w in string.wires]
         return []
 
+    def _tap(self, string, t):
+        """Two quick taps split a string into the six strings of its major chord, or join them again."""
+        double = self.last_tap and self.last_tap[0] is string and t - self.last_tap[1] < DOUBLE_TAP
+        self.last_tap = None if double else (string, t)
+        if not double or string not in self.strings:
+            return []
+        string.set_chord(not string.chord)
+        if string.chord:
+            self._keep_in_view(string)
+        return [(w, 0.6) for w in string.wires]
+
+    def _keep_in_view(self, string):
+        string.spread = 1.0
+        ends = np.array([p for w in string.wires for p in (w.a, w.b)])
+        string.spread = 0.0
+        low, high = np.minimum(ends.min(axis=0), 0), np.maximum(ends.max(axis=0) - (self.width, self.height), 0)
+        string.a, string.b = string.a - low - high, string.b - low - high
+
     def _cross(self, hand, t):
-        """A string sounds when the index fingertip has passed from one side of it to the other."""
+        """A wire sounds when the index fingertip has passed from one side of it to the other."""
         if hand.pinching or t < hand.quiet_until:
             hand.sides.clear()
             return []
         plucks, sides = [], {}
-        for s in self.strings:
-            along = s.b - s.a
-            side = float(_cross2(along, hand.tip - s.a)) / max(np.hypot(*along), 1.0)
-            before = hand.sides.get(s.id)
+        for w in [w for s in self.strings for w in s.wires]:
+            a, along = w.a, w.b - w.a
+            side = float(_cross2(along, hand.tip - a)) / max(np.hypot(*along), 1.0)
+            before = hand.sides.get(w.id)
             if abs(side) < CLEAR:
                 if before:
-                    sides[s.id] = before
+                    sides[w.id] = before
                 continue
-            sides[s.id] = (t, hand.tip, side)
+            sides[w.id] = (t, hand.tip, side)
             if before and before[2] * side < 0:
                 share = before[2] / (before[2] - side)
                 hit = before[1] + share * (hand.tip - before[1])
-                where = float(np.dot(hit - s.a, along)) / max(float(np.dot(along, along)), 1.0)
+                where = float(np.dot(hit - a, along)) / max(float(np.dot(along, along)), 1.0)
                 if 0 <= where <= 1:
                     speed = abs(side - before[2]) / max(t - before[0], 1e-3) / self.width
-                    plucks.append((s, min(1.0, 0.3 + 0.5 * speed)))
+                    plucks.append((share, w, min(1.0, 0.3 + 0.5 * speed)))
         hand.sides = sides
-        return plucks
+        return [(w, volume) for _, w, volume in sorted(plucks, key=lambda p: p[0])]  # in the order they were passed
 
 
 def _dist(p, q):
