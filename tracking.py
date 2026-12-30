@@ -1,5 +1,6 @@
 """The webcam and the MediaPipe hand tracker."""
 import sys
+import threading
 import urllib.request
 from pathlib import Path
 
@@ -14,21 +15,89 @@ MODEL_URL = (
 )
 # The fastest way to reach a webcam on each system. Others let OpenCV choose.
 CAMERA_API = {"linux": cv2.CAP_V4L2, "win32": cv2.CAP_DSHOW}
+# A shutter of about 1/64 second leaves room for 60 pictures a second. Each system has its own numbers:
+# (automatic exposure off, automatic exposure on, that shutter time)
+SHUTTER = {"linux": (1, 3, 156), "win32": (0, 1, -6)}
+FAST_GAIN = 100  # makes up for part of the light lost to the short shutter
 
 
-def open_camera(source):
-    """source: a camera number, or the path of a video file."""
-    if not source.isdigit():
-        return cv2.VideoCapture(source)
-    camera = cv2.VideoCapture(int(source), CAMERA_API.get(sys.platform, cv2.CAP_ANY))
-    if not camera.isOpened():
-        camera = cv2.VideoCapture(int(source))
-    camera.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-    camera.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-    camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-    camera.set(cv2.CAP_PROP_FPS, 30)
-    camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-    return camera
+class Camera:
+    """A webcam read in the background, so the app always gets the newest picture. Also plays video files."""
+
+    def __init__(self, source):
+        self.live = source.isdigit()
+        self.fast = False
+        if not self.live:
+            self.capture = cv2.VideoCapture(source)
+            return
+        self.capture = cv2.VideoCapture(int(source), CAMERA_API.get(sys.platform, cv2.CAP_ANY))
+        if not self.capture.isOpened():
+            self.capture = cv2.VideoCapture(int(source))
+        self.capture.set(cv2.CAP_PROP_FPS, 60)  # a camera that cannot do this picks its nearest speed
+        self.capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+        self.capture.set(cv2.CAP_PROP_FPS, 60)  # again: Linux needs it after the size, Windows before
+        self.normal = None  # the camera's own settings, while the fast ones are in use
+        self.frame, self.running = None, True
+        self.changed = threading.Condition()
+        self.thread = threading.Thread(target=self._work, daemon=True)
+        self.thread.start()
+
+    def _work(self):
+        # Only this thread touches the camera, because OpenCV cameras are not made for sharing.
+        try:
+            while self.running:
+                if self.fast != (self.normal is not None):
+                    self._set_shutter(self.fast)
+                ok, frame = self.capture.read()
+                if not ok:
+                    break
+                with self.changed:
+                    self.frame = frame
+                    self.changed.notify()
+        finally:
+            if self.normal is not None:
+                self._set_shutter(False)
+            self.capture.release()
+            with self.changed:
+                self.running = False
+                self.changed.notify()
+
+    def _set_shutter(self, fast):
+        manual, auto, shutter = SHUTTER[sys.platform]
+        settings = cv2.CAP_PROP_EXPOSURE, cv2.CAP_PROP_GAIN
+        if fast:
+            self.normal = [self.capture.get(s) for s in settings]
+            self.capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, manual)
+            self.capture.set(cv2.CAP_PROP_EXPOSURE, shutter)
+            self.capture.set(cv2.CAP_PROP_GAIN, max(FAST_GAIN, self.normal[1]))
+        else:
+            for setting, value in zip(settings, self.normal):
+                self.capture.set(setting, value)
+            self.capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, auto)
+            self.normal = None
+
+    def set_fast(self, fast):
+        """Short shutter for 60 pictures a second, or automatic exposure. Returns whether fast is now on."""
+        self.fast = fast and self.live and sys.platform in SHUTTER
+        return self.fast
+
+    def read(self):
+        """Waits for the next picture. None when there are no more."""
+        if not self.live:
+            return self.capture.read()[1]
+        with self.changed:
+            self.changed.wait_for(lambda: self.frame is not None or not self.running, timeout=10)
+            frame, self.frame = self.frame, None
+        return frame
+
+    def close(self):
+        if self.live:
+            self.running = False
+            self.thread.join(timeout=5)
+        else:
+            self.capture.release()
 
 
 def fetch_model():

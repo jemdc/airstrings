@@ -64,17 +64,25 @@ python airstrings.py
 | Key | Action |
 | --- | --- |
 | S | Next scale: C major, C pentatonic, A blues, all notes |
+| R | 60 fps mode on or off |
 | Z | Remove the newest string |
 | C | Remove all strings |
 | H | Show or hide the help |
 | F | Fullscreen |
 | Q or Esc | Quit |
 
+## 60 fps mode
+
+Press **R** while playing, or start with `run.bat --fast` (`./run.sh --fast` on Linux). The sound then follows your
+fingers more closely. The mode uses a short shutter time, so the picture is darker and grainier; more light helps.
+Your webcam must be able to do 60 fps at 1280x720. The top left corner shows the real speed.
+The webcam gets its normal settings back when you leave the mode or close the app.
+
 ## If something is wrong
 
 - **No picture, or the wrong camera:** close other programs that use the camera, or try `run.bat --camera 1`
   (`./run.sh --camera 1` on Linux). On Windows, also check **Settings > Privacy & security > Camera**.
-- **The sound comes late:** add more light. Webcams lower their frame rate in a dim room.
+- **The sound comes late:** add more light, or press R for 60 fps mode. Webcams slow down in a dim room.
   Bluetooth headphones also add delay.
 - **`DLL load failed` on Windows:** install the
   [Microsoft Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).

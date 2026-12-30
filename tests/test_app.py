@@ -1,5 +1,7 @@
 """Runs the real tracker, drawing and sound code, without a webcam, screen or speakers."""
 import os
+import sys
+import time
 import urllib.request
 
 os.environ["SDL_VIDEODRIVER"] = os.environ["SDL_AUDIODRIVER"] = "dummy"
@@ -12,6 +14,7 @@ import pytest
 from airstrings import App
 from engine import String
 from sound import RATE
+from tracking import SHUTTER, Camera
 
 PHOTO = "https://storage.googleapis.com/mediapipe-tasks/hand_landmarker/woman_hands.jpg"  # MediaPipe's own test photo
 
@@ -49,3 +52,41 @@ def test_app_tracks_draws_and_plays(video):
 def test_missing_camera_is_explained():
     with pytest.raises(SystemExit, match="No picture from camera"):
         App("no-such-file.avi")
+
+
+class FakeWebcam:
+    """Remembers its settings, like a real webcam does after the app has closed."""
+
+    def __init__(self, *_):
+        self.settings = {cv2.CAP_PROP_AUTO_EXPOSURE: "auto", cv2.CAP_PROP_EXPOSURE: 300.0, cv2.CAP_PROP_GAIN: 7.0}
+
+    def isOpened(self):
+        return True
+
+    def get(self, setting):
+        return self.settings[setting]
+
+    def set(self, setting, value):
+        self.settings[setting] = value
+
+    def read(self):
+        time.sleep(0.005)
+        return True, np.zeros((720, 1280, 3), np.uint8)
+
+    def release(self):
+        pass
+
+
+@pytest.mark.skipif(sys.platform not in SHUTTER, reason="no 60 fps mode here")
+def test_fast_mode_restores_the_webcam(monkeypatch):
+    monkeypatch.setattr(cv2, "VideoCapture", FakeWebcam)
+    manual, auto, shutter = SHUTTER[sys.platform]
+    camera = Camera("0")
+    assert camera.set_fast(True)
+    for _ in range(4):
+        assert camera.read() is not None
+    now = camera.capture.settings
+    assert (now[cv2.CAP_PROP_AUTO_EXPOSURE], now[cv2.CAP_PROP_EXPOSURE]) == (manual, shutter)
+    camera.close()
+    assert now[cv2.CAP_PROP_AUTO_EXPOSURE] == auto
+    assert (now[cv2.CAP_PROP_EXPOSURE], now[cv2.CAP_PROP_GAIN]) == (300.0, 7.0)
